@@ -1,0 +1,6 @@
+{
+  "name": "FoundersReach AI",
+  "description": "AI-powered Indian startup discovery, founder matching, and personalized cold-email outreach platform for developers and job seekers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

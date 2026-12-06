@@ -1,0 +1,253 @@
+import { GoogleGenAI } from '@google/genai';
+import { env } from '../config/env.ts';
+import type {
+  EmailPurpose,
+  FounderRecord,
+  MatchResult,
+  StartupRecord,
+  UserProfile,
+} from '../types.ts';
+
+export interface GeneratedEmailResult {
+  subject: string;
+  body: string;
+  provider: 'template' | 'gemini' | 'ollama';
+  note: string;
+}
+
+const PURPOSE_LABELS: Record<EmailPurpose, string> = {
+  internship: 'Software Engineering Internship',
+  fullstack: 'Full-Stack Developer',
+  frontend: 'Frontend Developer',
+  backend: 'Backend Developer',
+  genai: 'GenAI / AI Engineering',
+  networking: 'Engineering & Product Networking',
+};
+
+function getFirstName(fullName: string): string {
+  const clean = fullName.replace(/^Dr\.\s+/i, '').trim();
+  return clean.split(/\s+/)[0] || fullName;
+}
+
+function buildVerifiedSkillsList(profile: UserProfile, match: MatchResult): string[] {
+  if (match.matchingSkills.length > 0) {
+    return match.matchingSkills.slice(0, 4);
+  }
+  const combined = [
+    ...profile.programmingLanguages,
+    ...profile.frameworks,
+    ...profile.databases,
+    ...profile.skills,
+  ];
+  return Array.from(new Set(combined)).slice(0, 4);
+}
+
+export function generateDeterministicEmail(
+  profile: UserProfile,
+  founder: FounderRecord,
+  startup: StartupRecord,
+  match: MatchResult,
+  purpose: EmailPurpose,
+): GeneratedEmailResult {
+  const founderFirst = getFirstName(founder.name);
+  const candidateName = profile.fullName.trim() || 'Candidate';
+  const verifiedSkills = buildVerifiedSkillsList(profile, match);
+  const skillsText = verifiedSkills.length > 0 ? verifiedSkills.join(', ') : 'software development';
+
+  const topProject = profile.projects[0];
+  const topIntern = profile.internships[0] || profile.workExperience[0];
+
+  const purposeSubjectMap: Record<EmailPurpose, string> = {
+    internship: `Engineering internship inquiry — ${candidateName} (${verifiedSkills.slice(0, 2).join(' / ') || startup.industry})`,
+    fullstack: `Full-stack developer interested in ${startup.name} (${verifiedSkills.slice(0, 2).join(', ') || startup.location})`,
+    frontend: `Frontend engineer interested in ${startup.name}'s product team`,
+    backend: `Backend engineer interested in ${startup.name}'s ${startup.industry} systems`,
+    genai: `GenAI / AI builder interested in ${startup.name}`,
+    networking: `Following ${startup.name}'s work in ${startup.industry} — quick question`,
+  };
+
+  const subject = purposeSubjectMap[purpose];
+
+  // Opening grounded strictly in stored startup description
+  const opening = `I have been following ${startup.name}'s work in ${startup.industry} (${startup.location}) — specifically how your team is building ${startup.description.charAt(0).toLowerCase() + startup.description.slice(1).replace(/\.$/, '')}.`;
+
+  // Brief introduction strictly from stored education/experience
+  const eduLine = profile.degree
+    ? `I am ${profile.education ? `a ${profile.degree} student/graduate from ${profile.education}` : `holding a ${profile.degree}`}`
+    : profile.education
+      ? `I studied at ${profile.education}`
+      : 'I am a software developer';
+
+  let experienceSentence = `${eduLine} focused on ${skillsText}.`;
+  if (topIntern) {
+    experienceSentence = `${eduLine} with experience as ${topIntern.role}${topIntern.company ? ` at ${topIntern.company}` : ''}, working with ${skillsText}.`;
+  }
+
+  // Value proposition grounded strictly in stored project or verified skills
+  let valueParagraph = '';
+  if (topProject) {
+    const projectTechs =
+      topProject.technologies.length > 0
+        ? ` using ${topProject.technologies.slice(0, 4).join(', ')}`
+        : '';
+    valueParagraph = `Recently, I built ${topProject.title}${projectTechs}${topProject.description ? ` — ${topProject.description.replace(/\.$/, '')}` : ''}.`;
+  } else if (match.matchingSkills.length > 0) {
+    valueParagraph = `My hands-on work with ${match.matchingSkills.join(', ')} maps directly to ${startup.name}'s engineering stack.`;
+  } else {
+    valueParagraph = `I am keen to apply my background in ${skillsText} to practical product engineering problems at an early-stage team.`;
+  }
+
+  // Clear CTA by purpose
+  let ctaParagraph = '';
+  if (purpose === 'networking') {
+    ctaParagraph = `I am not expecting an open role right away, but if you have 10 minutes this week, I would value hearing how your engineering team approaches ${startup.industry.toLowerCase()} challenges.`;
+  } else {
+    const roleLabel = PURPOSE_LABELS[purpose];
+    ctaParagraph = `If ${startup.name} is open to speaking with candidates for ${roleLabel} roles, I would appreciate the chance to share my resume or complete a small technical task.`;
+  }
+
+  const signOffContact = profile.email ? `\n${profile.email}` : '';
+
+  const body = `Hi ${founderFirst},
+
+${opening}
+
+${experienceSentence} ${valueParagraph}
+
+${ctaParagraph}
+
+Best regards,
+${candidateName}${signOffContact}`;
+
+  return {
+    subject,
+    body,
+    provider: 'template',
+    note: 'Generated by deterministic grounded template engine (zero fabricated claims).',
+  };
+}
+
+export async function generatePersonalizedEmail(
+  profile: UserProfile,
+  founder: FounderRecord,
+  startup: StartupRecord,
+  match: MatchResult,
+  purpose: EmailPurpose,
+  preferredProvider: 'auto' | 'template' | 'gemini' | 'ollama' = 'auto',
+): Promise<GeneratedEmailResult> {
+  // Always use template if explicitly requested or no AI provider configured
+  const shouldTryGemini =
+    (preferredProvider === 'gemini' || preferredProvider === 'auto') && Boolean(env.geminiApiKey);
+  const shouldTryOllama =
+    (preferredProvider === 'ollama' || (preferredProvider === 'auto' && !shouldTryGemini)) &&
+    Boolean(env.ollamaUrl);
+
+  if (preferredProvider === 'template' || (!shouldTryGemini && !shouldTryOllama)) {
+    return generateDeterministicEmail(profile, founder, startup, match, purpose);
+  }
+
+  const groundedFacts = {
+    candidate: {
+      name: profile.fullName || 'Candidate',
+      email: profile.email || '',
+      education: profile.education || null,
+      degree: profile.degree || null,
+      verifiedSkills: buildVerifiedSkillsList(profile, match),
+      projects: profile.projects.slice(0, 2),
+      experience: [...profile.internships, ...profile.workExperience].slice(0, 2),
+    },
+    founder: {
+      name: founder.name,
+      role: founder.role,
+    },
+    startup: {
+      name: startup.name,
+      location: startup.location,
+      industry: startup.industry,
+      stage: startup.startupStage,
+      description: startup.description,
+      technologies: startup.technologies,
+    },
+    matchingReasons: match.reasons,
+    targetPurpose: PURPOSE_LABELS[purpose],
+  };
+
+  const prompt = `Write a concise, human cold outreach email from a developer/job seeker to an Indian startup founder.
+STRICT GROUNDING RULES:
+1. Mention ONLY skills, projects, education, and experience explicitly listed in candidate JSON below.
+2. Mention ONLY facts about the startup and founder explicitly listed in startup/founder JSON below.
+3. Do NOT invent shared experiences, prior research, fake flattery, or job guarantees.
+4. Keep body under 140 words. Use plain, direct, professional English.
+5. Return ONLY valid JSON with keys "subject" and "body".
+
+DATA:
+${JSON.stringify(groundedFacts, null, 2)}`;
+
+  if (shouldTryGemini) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+        },
+      });
+      const text = response.text?.trim() || '';
+      const parsed = JSON.parse(text) as { subject?: string; body?: string };
+      if (parsed.subject && parsed.body) {
+        return {
+          subject: parsed.subject.trim(),
+          body: parsed.body.trim(),
+          provider: 'gemini',
+          note: 'Generated via Gemini server-side integration using strictly grounded profile & startup facts.',
+        };
+      }
+    } catch (err) {
+      console.warn('[aiService] Gemini generation failed, falling back to deterministic template:', err);
+    }
+  }
+
+  if (shouldTryOllama) {
+    try {
+      const targetUrl = new URL('/api/generate', env.ollamaUrl);
+      const res = await fetch(targetUrl.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: env.ollamaModel,
+          prompt,
+          stream: false,
+          format: 'json',
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { response?: string };
+        if (data.response) {
+          const parsed = JSON.parse(data.response) as { subject?: string; body?: string };
+          if (parsed.subject && parsed.body) {
+            return {
+              subject: parsed.subject.trim(),
+              body: parsed.body.trim(),
+              provider: 'ollama',
+              note: `Generated via local Ollama (${env.ollamaModel}) with grounded prompt.`,
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[aiService] Ollama generation failed, falling back to deterministic template:', err);
+    }
+  }
+
+  return generateDeterministicEmail(profile, founder, startup, match, purpose);
+}
+
+export function getAiProviderStatus() {
+  return {
+    deterministicTemplateAvailable: true,
+    geminiConfigured: Boolean(env.geminiApiKey),
+    ollamaConfigured: Boolean(env.ollamaUrl),
+    ollamaModel: env.ollamaUrl ? env.ollamaModel : null,
+  };
+}
