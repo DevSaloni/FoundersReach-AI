@@ -78,6 +78,8 @@ export const env = {
   geminiApiKey: cleanEnv(process.env.GEMINI_API_KEY),
   ollamaUrl: cleanEnv(process.env.OLLAMA_URL),
   ollamaModel: cleanEnv(process.env.OLLAMA_MODEL) || 'llama3.2',
+  brevoApiKey: cleanEnv(process.env.BREVO_API_KEY),
+  brevoSenderEmail: cleanEnv(process.env.BREVO_SENDER_EMAIL),
   smtp: {
     host: cleanEnv(process.env.SMTP_HOST),
     port: Number(process.env.SMTP_PORT) || 587,
@@ -98,5 +100,7 @@ export const env = {
       : { skills: 40, industry: 25, location: 15, role: 10, stage: 10 },
 };
 
+export const isBrevoApiConfigured = (): boolean => Boolean(env.brevoApiKey);
+
 export const isSmtpConfigured = (): boolean =>
-  Boolean(env.smtp.host && env.smtp.user && env.smtp.pass);
+  Boolean(env.brevoApiKey || (env.smtp.host && env.smtp.user && env.smtp.pass));
