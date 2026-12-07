@@ -14,6 +14,27 @@ import type {
   UserProfile,
 } from '../types';
 
+function normalizeApiBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    }
+  } catch {
+    // Fall back to same-origin relative /api routes if VITE_API_URL is malformed
+  }
+  return '';
+}
+
+const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_URL);
+
+export function buildApiUrl(path: string): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+}
+
 let inMemoryAuthToken: string | null = null;
 
 export function setAuthToken(token: string | null) {
@@ -26,6 +47,7 @@ export function getAuthToken(): string | null {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
+  headers.set('X-Requested-With', 'FoundersReach');
   if (inMemoryAuthToken) {
     headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
   }
@@ -33,7 +55,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(buildApiUrl(path), {
     ...options,
     credentials: 'include',
     headers,
@@ -152,6 +174,7 @@ export const api = {
     });
 
     const headers = new Headers();
+    headers.set('X-Requested-With', 'FoundersReach');
     if (inMemoryAuthToken) {
       headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
     }
@@ -160,7 +183,7 @@ export const api = {
     const formData = new FormData();
     formData.append('resume', file);
 
-    const res = await fetch('/api/resume/parse?stream=true', {
+    const res = await fetch(buildApiUrl('/api/resume/parse?stream=true'), {
       method: 'POST',
       credentials: 'include',
       headers,

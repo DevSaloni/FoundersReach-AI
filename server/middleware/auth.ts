@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { NextFunction, Request, Response } from 'express';
+import type { CookieOptions, NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.ts';
 import { store } from '../services/store.ts';
 import type { UserRecord } from '../types.ts';
@@ -105,25 +105,66 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
   return '';
 }
 
+export function isAllowedRequestOrigin(req: Request, originHeader: string): boolean {
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(originHeader);
+  } catch {
+    return false;
+  }
+
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+    return false;
+  }
+
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const rawHost = Array.isArray(forwardedHost)
+    ? forwardedHost[0]
+    : forwardedHost || req.headers.host || '';
+  const requestHost = rawHost.split(',')[0]?.trim().toLowerCase();
+  if (requestHost && parsedOrigin.host.toLowerCase() === requestHost) {
+    return true;
+  }
+
+  if (env.corsOrigins.includes(parsedOrigin.origin)) {
+    return true;
+  }
+
+  if (
+    env.nodeEnv !== 'production' &&
+    (parsedOrigin.hostname === 'localhost' || parsedOrigin.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+type SessionCookieOptions = CookieOptions & { partitioned?: boolean };
+
 export function setSessionCookie(req: Request, res: Response, token: string): void {
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  res.cookie(SESSION_COOKIE_NAME, token, {
+  const cookieOptions: SessionCookieOptions = {
     httpOnly: true,
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    ...(isHttps ? { partitioned: true } : {}),
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  };
+  res.cookie(SESSION_COOKIE_NAME, token, cookieOptions);
 }
 
 export function clearSessionCookie(req: Request, res: Response): void {
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  res.clearCookie(SESSION_COOKIE_NAME, {
+  const cookieOptions: SessionCookieOptions = {
     httpOnly: true,
     sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
+    ...(isHttps ? { partitioned: true } : {}),
     path: '/',
-  });
+  };
+  res.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
 }
 
 export async function requireAuth(
@@ -134,11 +175,27 @@ export async function requireAuth(
   try {
     const authHeader = req.headers.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const token = bearerToken || parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+    const cookieToken = parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
+    const token = bearerToken || cookieToken;
 
     if (!token) {
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
+    }
+
+    const isMutation =
+      req.method === 'POST' ||
+      req.method === 'PUT' ||
+      req.method === 'PATCH' ||
+      req.method === 'DELETE';
+    if (!bearerToken && cookieToken && isMutation) {
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const hasCustomHeader = Boolean(req.headers['x-requested-with']);
+      const originAllowed = originHeader ? isAllowedRequestOrigin(req, originHeader) : false;
+      if (!originAllowed && !hasCustomHeader) {
+        res.status(403).json({ error: 'Cross-site request blocked. Please refresh and sign in again.' });
+        return;
+      }
     }
 
     const payload = verifyAuthToken(token);

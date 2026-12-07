@@ -4,6 +4,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { connectDatabase, getDatabaseStatus } from './server/config/db.ts';
 import { env } from './server/config/env.ts';
+import { isAllowedRequestOrigin } from './server/middleware/auth.ts';
 import { errorHandler } from './server/middleware/errorHandler.ts';
 import authRoutes from './server/routes/authRoutes.ts';
 import dashboardRoutes from './server/routes/dashboardRoutes.ts';
@@ -27,6 +28,29 @@ async function startServer() {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '4mb' }));
   app.use(express.urlencoded({ extended: true }));
+
+  // CORS for separate frontend origins (e.g. Vercel frontend -> Render backend)
+  app.use('/api', (req, res, next) => {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (originHeader && isAllowedRequestOrigin(req, originHeader)) {
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With',
+      );
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    next();
+  });
 
   // API Routes
   app.get('/api/health', (_req, res) => {

@@ -15,6 +15,27 @@ const parseWeight = (value: string | undefined, fallback: number): number => {
   return Number.isFinite(num) && num >= 0 ? num : fallback;
 };
 
+const parseOriginList = (...rawValues: Array<string | undefined>): string[] => {
+  const origins = new Set<string>();
+  for (const raw of rawValues) {
+    const cleaned = cleanEnv(raw);
+    if (!cleaned) continue;
+    for (const part of cleaned.split(',')) {
+      const candidate = part.trim().replace(/\/+$/, '');
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          origins.add(parsed.origin);
+        }
+      } catch {
+        // Ignore malformed origin values
+      }
+    }
+  }
+  return Array.from(origins);
+};
+
 const rawWeights = {
   skills: parseWeight(process.env.MATCH_WEIGHT_SKILLS, 40),
   industry: parseWeight(process.env.MATCH_WEIGHT_INDUSTRY, 25),
@@ -48,6 +69,11 @@ export const env = {
   mongodbDbName: EXPECTED_MONGO_DB_NAME,
   authSecret: configuredAuthSecret || crypto.randomBytes(32).toString('hex'),
   authSecretConfigured: Boolean(configuredAuthSecret),
+  corsOrigins: parseOriginList(
+    process.env.CORS_ORIGIN,
+    process.env.FRONTEND_URL,
+    process.env.APP_URL,
+  ),
   geminiApiKey: cleanEnv(process.env.GEMINI_API_KEY),
   ollamaUrl: cleanEnv(process.env.OLLAMA_URL),
   ollamaModel: cleanEnv(process.env.OLLAMA_MODEL) || 'llama3.2',
