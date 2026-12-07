@@ -70,6 +70,7 @@ export const env = {
   authSecret: configuredAuthSecret || crypto.randomBytes(32).toString('hex'),
   authSecretConfigured: Boolean(configuredAuthSecret),
   corsOrigins: parseOriginList(
+    'https://foundersreach-app.vercel.app',
     process.env.CORS_ORIGIN,
     process.env.FRONTEND_URL,
     process.env.APP_URL,
